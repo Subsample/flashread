@@ -25,7 +25,7 @@
   // Alle injizierten Dateien muessen sich im selben Global wiederfinden.
   // Schlaegt das fehl, wuerde weiter unten ein nichtssagender TypeError
   // fliegen - deshalb hier eine klare Meldung.
-  const fehlt = ['FRAPI', 'FRSettings', 'FRTokenize', 'Readability', 'FlashReadReader']
+  const fehlt = ['FRAPI', 'FRSettings', 'FRTokenize', 'FRRsvp', 'Readability', 'FlashReadReader']
     .filter((name) => !globalThis[name]);
   if (!api || fehlt.length) {
     console.error('[FlashRead] Abhaengigkeiten nicht gefunden:', fehlt.join(', ') || '(keine API)',
@@ -139,7 +139,7 @@
 
   let busy = false;
 
-  async function start() {
+  async function start(css) {
     if (busy) return;
     if (globalThis.FlashReadReader && globalThis.FlashReadReader.isOpen()) {
       globalThis.FlashReadReader.close();
@@ -150,9 +150,10 @@
     try {
       const settings = await globalThis.FRSettings.load();
       const { text, title, source } = extract();
-      const words = tokenize(text);
+      const tokens = tokenize(text);
+      const total = tokens.words.length;
 
-      if (words.length < 5) {
+      if (total < 5) {
         globalThis.FlashReadReader.toast('FlashRead: Auf dieser Seite wurde kein lesbarer Text gefunden.');
         return;
       }
@@ -162,21 +163,22 @@
       if (settings.rememberPosition && !isSelection) {
         const saved = await globalThis.FRSettings.getPosition(location.href);
         // Nur anbieten, wenn der Text noch ungefaehr derselbe ist.
-        if (saved && saved.index > 5 && Math.abs(saved.total - words.length) <= words.length * 0.1) {
+        if (saved && saved.index > 5 && Math.abs(saved.total - total) <= total * 0.1) {
           resume = saved;
         }
       }
 
-      globalThis.FlashReadReader.open({
-        words,
+      await globalThis.FlashReadReader.open({
+        tokens,
+        css,
         settings,
         title: title || document.location.hostname,
-        source,
+        source: tokens.truncated ? source + ' · gekürzt' : source,
         resume,
         // Fortschritt regelmaessig sichern
         onProgress: (index) => {
           if (!settings.rememberPosition || isSelection) return;
-          globalThis.FRSettings.setPosition(location.href, index, words.length, title);
+          globalThis.FRSettings.setPosition(location.href, index, total, title);
         },
         // Am Ende die Position loeschen, damit nicht "fortsetzen" angeboten wird
         onFinished: () => {
@@ -196,7 +198,7 @@
 
   api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg && msg.type === 'FLASHREAD_START') {
-      start();
+      start(msg.css);
       sendResponse({ ok: true });
     }
     return false;

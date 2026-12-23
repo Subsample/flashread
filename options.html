@@ -40,8 +40,8 @@
     </label>
 
     <label class="row">
-      <span class="label">Woerter gleichzeitig
-        <em>Chunk-Groesse. 1 ist am schnellsten zu erfassen.</em>
+      <span class="label">Wörter gleichzeitig
+        <em>Chunk-Größe. 1 ist am schnellsten zu erfassen.</em>
       </span>
       <span class="control">
         <input type="range" id="chunkSize" min="1" max="3" step="1">
@@ -52,7 +52,7 @@
     <label class="row check">
       <input type="checkbox" id="smartPauses">
       <span class="label">Intelligente Pausen
-        <em>Laengere Woerter und Satzzeichen bekommen mehr Zeit
+        <em>Längere Wörter und Satzzeichen bekommen mehr Zeit
             (Komma 1,3x &middot; Punkt 2x &middot; Absatz 1,6x).</em>
       </span>
     </label>
@@ -60,14 +60,14 @@
     <label class="row check">
       <input type="checkbox" id="warmup">
       <span class="label">Sanfter Start
-        <em>Die ersten fuenf Einheiten laufen langsamer an.</em>
+        <em>Beim Start und nach jeder Pause laufen die ersten fünf Einheiten langsamer an.</em>
       </span>
     </label>
 
     <label class="row check">
       <input type="checkbox" id="rememberPosition">
       <span class="label">Leseposition merken
-        <em>Beim erneuten Oeffnen einer Seite wird das Fortsetzen angeboten.</em>
+        <em>Beim erneuten Öffnen einer Seite wird das Fortsetzen angeboten.</em>
       </span>
     </label>
 
@@ -75,7 +75,7 @@
       <input type="checkbox" id="fullscreen">
       <span class="label">Automatisch in den Vollbildmodus
         <em>Blendet Tableiste und Adressleiste aus. Falls der Browser das
-            direkt beim Oeffnen ablehnt, geschieht es beim ersten Tastendruck
+            direkt beim Öffnen ablehnt, geschieht es beim ersten Tastendruck
             oder Klick. Jederzeit mit <b>F</b> umschaltbar.</em>
       </span>
     </label>
@@ -97,7 +97,7 @@
     </label>
 
     <label class="row">
-      <span class="label">Schriftgroesse</span>
+      <span class="label">Schriftgröße</span>
       <span class="control">
         <input type="range" id="fontSize" min="24" max="160" step="2">
         <output id="fontSizeOut" class="out"></output>
@@ -149,8 +149,8 @@
     </p>
     <p class="note" id="posCount">&nbsp;</p>
     <div class="actions">
-      <button type="button" id="clearPositions" class="btn">Gespeicherte Lesepositionen loeschen</button>
-      <button type="button" id="reset" class="btn btn-danger">Alles zuruecksetzen</button>
+      <button type="button" id="clearPositions" class="btn">Gespeicherte Lesepositionen löschen</button>
+      <button type="button" id="reset" class="btn btn-danger">Alles zurücksetzen</button>
     </div>
   </section>
 
@@ -158,12 +158,12 @@
   <section class="card">
     <h2>Bedienung</h2>
     <table class="keys">
-      <tr><td><kbd>Alt</kbd> + <kbd>R</kbd></td><td>Reader starten (Tastenkuerzel)</td></tr>
+      <tr><td><kbd>Alt</kbd> + <kbd>R</kbd></td><td>Reader starten (Tastenkürzel)</td></tr>
       <tr><td><kbd>Leertaste</kbd></td><td>Pause / Weiter</td></tr>
-      <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>10 Woerter zurueck / vor</td></tr>
-      <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd></td><td>Tempo um 25 wpm aendern</td></tr>
+      <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>10 Wörter zurück / vor</td></tr>
+      <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd></td><td>Tempo um 25 wpm ändern</td></tr>
       <tr><td><kbd>F</kbd></td><td>Vollbild ein/aus</td></tr>
-      <tr><td><kbd>Esc</kbd></td><td>Overlay schliessen (beendet auch das Vollbild)</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Overlay schließen (beendet auch das Vollbild)</td></tr>
     </table>
   </section>
 
@@ -172,6 +172,7 @@
 
 <script src="lib/browser-polyfill.js"></script>
 <script src="lib/settings.js"></script>
+<script src="lib/rsvp.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

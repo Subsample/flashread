@@ -46,6 +46,7 @@ const INJECT_FILES = [
   'lib/browser-polyfill.js',
   'lib/settings.js',
   'lib/tokenize.js',
+  'lib/rsvp.js',
   'lib/readability.js',
   'reader.js',
   'content.js'
@@ -118,6 +119,9 @@ api.action.onClicked.addListener((tab) => start(tab));
 api.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === MENU_ID_PDF) {
     // Bei Rechtsklick auf einen Link dessen Ziel nehmen, sonst die Seite.
+    // Ein Link muss nicht auf .pdf enden (arXiv, Download-Skripte) - wer
+    // diesen Eintrag waehlt, meint ihn als PDF.
+    if (/^https?:/i.test(info.linkUrl || '')) { openPdfViewer(info.linkUrl); return; }
     const url = info.linkUrl || info.pageUrl || (tab && tab.url) || null;
     openPdfViewer(isPdfUrl(url) ? url : null);
     return;
@@ -159,23 +163,49 @@ function isBlockedUrl(url) {
   return /^https?:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore|addons\.mozilla\.org)/i.test(url);
 }
 
-/** Injiziert die Scripts genau einmal pro Tab-Ladevorgang. */
+/**
+ * reader.css geht mit der Startnachricht an die Seite. So muss die Datei nicht
+ * als web_accessible_resource freigegeben werden - daran koennte sonst jede
+ * Webseite erkennen, dass FlashRead installiert ist.
+ */
+let cssPromise = null;
+function readerCss() {
+  if (!cssPromise) {
+    cssPromise = fetch(api.runtime.getURL('reader.css')).then((res) => res.text()).catch((err) => {
+      console.warn('[FlashRead] reader.css nicht lesbar:', err);
+      cssPromise = null;
+      return null;
+    });
+  }
+  return cssPromise;
+}
+
+/**
+ * Injiziert die Scripts genau einmal pro Tab-Ladevorgang.
+ * @returns {Promise<string|null>} Adresse, falls der Tab ein PDF zeigt
+ */
 async function ensureInjected(tabId) {
-  let already = false;
+  let probe = null;
   try {
     const res = await api.scripting.executeScript({
       target: { tabId },
       // globalThis, damit die Probe denselben Global sieht wie content.js
       // (in Firefox ist `window` im Content-Script ein anderes Objekt).
-      func: () => !!globalThis.__FLASHREAD_READY__
+      // Der Inhaltstyp erkennt PDFs auch ohne .pdf in der Adresse und
+      // verwechselt keine HTML-Seite, deren Adresse auf .pdf endet.
+      func: () => ({
+        ready: !!globalThis.__FLASHREAD_READY__,
+        pdf: document.contentType === 'application/pdf' ? location.href : null
+      })
     });
-    already = !!(res && res[0] && res[0].result);
+    probe = res && res[0] && res[0].result;
   } catch (err) {
     // Probe fehlgeschlagen -> einfach injizieren. Die Scripts sind gegen
     // Doppelausfuehrung abgesichert.
     console.debug('[FlashRead] Probe nicht moeglich:', err);
   }
-  if (already) return;
+  if (probe && probe.pdf) return probe.pdf;
+  if (probe && probe.ready) return null;
 
   // Nacheinander und einzeln injizieren: Chrome akzeptiert mehrere Dateien
   // pro Aufruf, Firefox verhaelt sich hier nicht zuverlaessig gleich.
@@ -183,6 +213,7 @@ async function ensureInjected(tabId) {
   for (const file of INJECT_FILES) {
     await api.scripting.executeScript({ target: { tabId }, files: [file] });
   }
+  return null;
 }
 
 async function start(tab) {
@@ -196,21 +227,23 @@ async function start(tab) {
     return;
   }
 
-  // PDFs gar nicht erst zu injizieren versuchen - der Viewer ist gesperrt.
-  if (isPdfUrl(tab.url)) {
-    openPdfViewer(tab.url);
-    return;
-  }
-
   if (isBlockedUrl(tab.url)) {
     notifyError(tab.id, 'Diese Seite erlaubt keine Erweiterungen: ' + tab.url);
     return;
   }
 
   try {
-    await ensureInjected(tab.id);
-    await api.tabs.sendMessage(tab.id, { type: 'FLASHREAD_START' });
+    const [pdf, css] = await Promise.all([ensureInjected(tab.id), readerCss()]);
+    if (pdf) { openPdfViewer(pdf); return; }
+    await api.tabs.sendMessage(tab.id, { type: 'FLASHREAD_START', css });
   } catch (err) {
+    // Der PDF-Viewer ist gesperrt, dort scheitert schon die Injektion.
+    // In Firefox gilt das fuer jede sonst erlaubte Adresse, auch ohne .pdf
+    // (arXiv). Mozillas eigene Seiten sind dagegen wirklich gesperrt.
+    const firefoxViewer = !!self.browser && /^https?:/i.test(tab.url || '')
+      && !/^https?:\/\/([^/]+\.)?(mozilla\.(org|com|net)|firefox\.com)\//i.test(tab.url);
+    if (isPdfUrl(tab.url) || firefoxViewer) { openPdfViewer(tab.url); return; }
+
     // In Firefox ist tab.url mit blossem activeTab oft undefined. Schlaegt die
     // Injektion dann fehl, kann es genauso gut der gesperrte PDF-Viewer sein
     // wie eine interne Seite. Statt nur ein rotes "!" zu zeigen, bieten wir

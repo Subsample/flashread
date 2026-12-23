@@ -35,12 +35,6 @@
 
   // --- Vorschau -------------------------------------------------------------
 
-  function pivotIndex(word) {
-    const len = word.length;
-    if (len <= 1) return 0;
-    return Math.min(Math.max(Math.round(len * 0.3), 1), len - 1);
-  }
-
   function renderPreview(s) {
     const box = $('preview');
     box.dataset.theme = s.theme;
@@ -51,15 +45,15 @@
     word.style.fontSize = Math.min(s.fontSize, 56) + 'px';
     word.style.fontFamily = s.fontFamily;
 
-    const p = pivotIndex(PREVIEW_WORD);
-    box.querySelector('.pv-before').textContent = PREVIEW_WORD.slice(0, p);
-    box.querySelector('.pv-pivot').textContent = PREVIEW_WORD.charAt(p);
-    box.querySelector('.pv-after').textContent = PREVIEW_WORD.slice(p + 1);
+    const [before, pivot, after] = globalThis.FRRsvp.splitAtPivot(PREVIEW_WORD);
+    box.querySelector('.pv-before').textContent = before;
+    box.querySelector('.pv-pivot').textContent = pivot;
+    box.querySelector('.pv-after').textContent = after;
   }
 
   function renderOutputs(s) {
     $('wpmOut').textContent = s.wpm + ' wpm';
-    $('chunkOut').textContent = s.chunkSize === 1 ? '1 Wort' : s.chunkSize + ' Woerter';
+    $('chunkOut').textContent = s.chunkSize === 1 ? '1 Wort' : s.chunkSize + ' Wörter';
     $('fontSizeOut').textContent = s.fontSize + ' px';
     $('pivotOut').textContent = s.pivotColor.toUpperCase();
   }
@@ -163,7 +157,7 @@
   });
 
   $('reset').addEventListener('click', async () => {
-    if (!confirm('Alle Einstellungen und gespeicherten Lesepositionen zuruecksetzen?')) return;
+    if (!confirm('Alle Einstellungen und gespeicherten Lesepositionen zurücksetzen?')) return;
     await globalThis.FRSettings.clearPositions();
     const fresh = await globalThis.FRSettings.reset();
     fillForm(fresh);

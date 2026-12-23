@@ -11,7 +11,8 @@
  *   FlashReadReader.toast(msg)     - kurze Meldung ohne Overlay
  *
  * config = {
- *   words:        Array<{w:string, endPara:boolean}>,
+ *   tokens:       Ergebnis von FRTokenize(),
+ *   css:          string|undefined,  // Inhalt von reader.css
  *   settings:     siehe lib/settings.js,
  *   title:        string,
  *   source:       string,           // 'Readability' | 'Auswahl' | ...
@@ -30,8 +31,7 @@
 
   const api = global.FRAPI || global.browser || global.chrome;
 
-  // Minimal-CSS, falls reader.css nicht geladen werden kann (sollte nicht
-  // vorkommen - reader.css steht in web_accessible_resources).
+  // Minimal-CSS, falls reader.css wider Erwarten nicht geladen werden kann.
   const CSS_FALLBACK = `
     .fr-root{position:fixed;inset:0;z-index:2147483647;background:#101215;color:#f2f2f2;
       display:flex;flex-direction:column;align-items:center;justify-content:center;
@@ -48,27 +48,14 @@
   // Hilfsfunktionen
   // --------------------------------------------------------------------------
 
-  /**
-   * Optimal Recognition Point: der Buchstabe, auf den das Auge zielen soll.
-   * Faustregel ~30 % der Wortlaenge, mindestens Position 1 (bei >1 Zeichen).
-   */
-  function pivotIndex(word) {
-    const len = word.length;
-    if (len <= 1) return 0;
-    const idx = Math.round(len * 0.3);
-    return Math.min(Math.max(idx, 1), len - 1);
-  }
-
   function formatTime(seconds) {
-    if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
-    const m = Math.floor(seconds / 60);
-    const s = Math.round(seconds % 60);
-    return `${m}:${String(s).padStart(2, '0')}`;
+    // Erst runden, dann zerlegen - sonst erscheint "0:60".
+    const total = Math.max(0, Math.round(seconds) || 0);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor(total / 60) % 60;
+    const s = String(total % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
   }
-
-  /** Satzzeichen am Wortende erkennen (auch hinter Anfuehrungszeichen). */
-  const RX_SENTENCE_END = /[.!?…][»"')\]]?$/;
-  const RX_CLAUSE_END = /[,;:–—][»"')\]]?$/;
 
   /**
    * Kleiner Baum-Helfer.
@@ -106,8 +93,8 @@
     constructor(config) {
       this.cfg = config;
       this.settings = Object.assign({}, config.settings);
-      this.words = config.words;
-      this.chunks = Reader.buildChunks(this.words, this.settings.chunkSize);
+      this.words = config.tokens.words;
+      this.line = new global.FRRsvp.Timeline(config.tokens, this.settings.chunkSize, this.settings.smartPauses);
 
       this.index = 0;          // naechster anzuzeigender Chunk
       this.shown = null;       // aktuell sichtbarer Chunk
@@ -115,92 +102,19 @@
       this.timer = null;
       this.finished = false;
       this._nextAt = 0;                // Soll-Zeitpunkt des naechsten Wortes
-      this._pendingFullscreen = false; // Vollbild-Wunsch wartet auf Interaktion
+      this._wasFullscreen = false;
+      this._leavingFullscreen = false; // Vollbild wird von uns beendet
+      this._warm = 0;                  // seit dem Anlaufen gezeigte Einheiten
+      this._reportedAt = 0;            // letzte Sicherung der Leseposition
+      this._saveTimer = null;
+      this._halfWidth = 0;             // Platz je Seite der Blickachse in px
 
       this.host = null;
       this.shadow = null;
       this.el = {};
-      this._pendingFullscreen = false;
 
       this._onKeyDown = this._onKeyDown.bind(this);
       this._tick = this._tick.bind(this);
-    }
-
-    // --- Chunk-Bildung ----------------------------------------------------
-
-    /**
-     * Fasst 1-3 Woerter zu einer Anzeigeeinheit zusammen. Ein Chunk endet
-     * immer spaetestens am Satz- oder Absatzende, damit Pausen sinnvoll sitzen.
-     */
-    static buildChunks(words, size) {
-      const chunks = [];
-      let i = 0;
-      while (i < words.length) {
-        const start = i;
-        const group = [];
-        for (let k = 0; k < size && i < words.length; k++) {
-          const word = words[i++];
-          group.push(word);
-          if (word.endPara || RX_SENTENCE_END.test(word.w)) break;
-        }
-        const last = group[group.length - 1];
-        chunks.push({
-          text: group.map((g) => g.w).join(' '),
-          words: group.length,
-          endPara: last.endPara,
-          start
-        });
-      }
-      return chunks;
-    }
-
-    /** Letzter Chunk, der bei oder vor dem Wortindex beginnt (Binaersuche). */
-    chunkIndexForWord(wordIndex) {
-      let lo = 0;
-      let hi = this.chunks.length - 1;
-      let found = 0;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (this.chunks[mid].start <= wordIndex) { found = mid; lo = mid + 1; }
-        else hi = mid - 1;
-      }
-      return found;
-    }
-
-    // --- Timing -----------------------------------------------------------
-
-    /** Anzeigedauer des Chunks in Millisekunden. */
-    durationFor(i) {
-      const chunk = this.chunks[i];
-      if (!chunk) return 0;
-
-      const perWord = 60000 / this.settings.wpm;
-      let ms = perWord * chunk.words;
-
-      if (this.settings.smartPauses) {
-        // Lange Woerter brauchen mehr Zeit (ab 8 Zeichen, gedeckelt bei +60 %)
-        const letters = chunk.text.replace(/[^\p{L}\p{N}]/gu, '').length;
-        if (letters > 8) ms *= 1 + Math.min((letters - 8) * 0.06, 0.6);
-
-        // Satzzeichen: Komma-Klasse ~1,3x, Satzende ~2x
-        if (RX_SENTENCE_END.test(chunk.text)) ms *= 2.0;
-        else if (RX_CLAUSE_END.test(chunk.text)) ms *= 1.3;
-
-        // Absatzwechsel bekommt zusaetzlich Luft
-        if (chunk.endPara) ms *= 1.6;
-      }
-
-      // Sanfter Start: die ersten 5 Chunks langsamer (2,2x -> 1,0x)
-      if (this.settings.warmup && i < 5) ms *= 2.2 - i * 0.3;
-
-      return Math.max(40, ms);
-    }
-
-    /** Grobe Restzeit-Schaetzung in Sekunden. */
-    remainingSeconds() {
-      const wordsLeft = this.words.length - this.currentWordIndex();
-      const factor = this.settings.smartPauses ? 1.18 : 1.0;
-      return (wordsLeft / this.settings.wpm) * 60 * factor;
     }
 
     /**
@@ -208,15 +122,15 @@
      * `index` - `index` zeigt schon auf den naechsten Chunk, sonst liefen
      * Anzeige und gespeicherte Leseposition eine Einheit voraus.
      */
-    currentWordIndex() {
-      const i = this.shown != null ? this.shown : this.index;
-      const chunk = this.chunks[Math.min(i, this.chunks.length - 1)];
-      return chunk ? chunk.start : 0;
+    currentChunk() {
+      return Math.min(this.shown != null ? this.shown : this.index, this.line.length - 1);
     }
+
+    currentWordIndex() { return this.line.starts[this.currentChunk()]; }
 
     // --- DOM --------------------------------------------------------------
 
-    async mount() {
+    mount(css) {
       this.host = document.createElement('div');
       this.host.id = 'flashread-host';
       // Der Host selbst bekommt nur das Noetigste - alles Weitere im Shadow.
@@ -224,12 +138,15 @@
       this.shadow = this.host.attachShadow({ mode: 'open' });
 
       const style = document.createElement('style');
-      style.textContent = await Reader.loadCss();
+      style.textContent = css;
       this.shadow.appendChild(style);
 
       const root = document.createElement('div');
       root.className = 'fr-root';
       root.tabIndex = -1;
+      root.setAttribute('role', 'dialog');
+      root.setAttribute('aria-modal', 'true');
+      root.setAttribute('aria-label', 'FlashRead');
       Reader.buildInto(root);
       this.shadow.appendChild(root);
 
@@ -269,8 +186,21 @@
 
       // Verlaesst der Nutzer das Vollbild ueber F11 oder Esc des Browsers,
       // soll der Knopf das widerspiegeln.
+      //
+      // Im Vollbild faengt der Browser Esc selbst ab, der Tastendruck kommt
+      // hier nie an. Endet das Vollbild ohne unser Zutun, war es also Esc -
+      // und Esc schliesst. Ausnahme: ein Tabwechsel beendet es ebenfalls.
       this._onFsChange = () => {
-        this.el.root.classList.toggle('is-fullscreen', this.isFullscreen());
+        const active = this.isFullscreen();
+        const left = this._wasFullscreen && !active && !this._leavingFullscreen;
+        this._wasFullscreen = active;
+        this._leavingFullscreen = false;
+        this.el.root.classList.toggle('is-fullscreen', active);
+        if (left && this.host.isConnected) {
+          setTimeout(() => {
+            if (this.host && document.visibilityState === 'visible' && !this.isFullscreen()) this.destroy();
+          }, 150);
+        }
       };
       document.addEventListener('fullscreenchange', this._onFsChange);
 
@@ -281,11 +211,35 @@
       };
       document.addEventListener('fullscreenerror', this._onFsError);
 
-      if (this.settings.fullscreen) await this.enterFullscreen();
+      // Im Hintergrund drosselt der Browser die Timer und niemand liest mit.
+      // `pagehide` sichert zusaetzlich beim Schliessen des Tabs.
+      this._onHide = () => {
+        if (document.visibilityState !== 'hidden') return;
+        if (this.playing) this.pause();
+        else this.reportProgress();
+        this.flushWpm();
+      };
+      document.addEventListener('visibilitychange', this._onHide);
+      this._onPageHide = () => { this.reportProgress(); this.flushWpm(); };
+      window.addEventListener('pagehide', this._onPageHide);
+
+      this._onResize = () => {
+        this._halfWidth = this.el.word.clientWidth / 2;
+        this.fitWord();
+      };
+      window.addEventListener('resize', this._onResize);
+      this._halfWidth = this.el.word.clientWidth / 2;
+
+      // Nicht darauf warten: der Reader laeuft auch ohne Vollbild los.
+      if (this.settings.fullscreen) this.enterFullscreen();
     }
 
-    /** Laedt reader.css einmal pro Seite und merkt sich das Ergebnis. */
-    static async loadCss() {
+    /**
+     * Auf Webseiten liefert background.js das CSS mit. Selbst geladen wird nur
+     * auf der PDF-Seite, die zur Erweiterung gehoert.
+     */
+    static async loadCss(given) {
+      if (given) cssText = given;
       if (cssText !== null) return cssText;
 
       const url = api && api.runtime && api.runtime.getURL
@@ -319,7 +273,7 @@
           el('span.fr-source'),
           btn('fullscreen', 'Vollbild (F)', '⛶'),
           btn('options', 'Einstellungen', '⚙'),
-          btn('close', 'Schliessen (Esc)', '✕')
+          btn('close', 'Schließen (Esc)', '✕')
         ])
       ]));
 
@@ -342,8 +296,8 @@
         el('div.fr-meta', [
           el('div.fr-meta-left', [
             el('button.fr-btn', el('span.fr-state', 'Pause'), { 'data-act': 'toggle' }),
-            el('button.fr-btn', '← 10', { 'data-act': 'back', title: '10 Woerter zurueck' }),
-            el('button.fr-btn', '10 →', { 'data-act': 'fwd', title: '10 Woerter vor' })
+            el('button.fr-btn', '← 10', { 'data-act': 'back', title: '10 Wörter zurück' }),
+            el('button.fr-btn', '10 →', { 'data-act': 'fwd', title: '10 Wörter vor' })
           ]),
           el('div.fr-meta-center', [slider, el('span.fr-wpm', '350 wpm')]),
           el('div.fr-meta-right', [
@@ -354,10 +308,10 @@
         ]),
         el('div.fr-hint', [].concat(
           hint('Leertaste', 'Pause/Weiter'),
-          hint('← →', '10 Woerter'),
+          hint('← →', '10 Wörter'),
           hint('↑ ↓', 'Tempo ±25'),
           hint('F', 'Vollbild'),
-          [el('b', 'Esc'), ' schliessen']
+          [el('b', 'Esc'), ' schließen']
         ))
       ]));
 
@@ -384,17 +338,19 @@
 
     bindUi() {
       this.shadow.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-act]');
+
         // Jeder Klick im Overlay ist eine Nutzeraktivierung in der Seite -
         // damit laesst sich ein abgelehntes Vollbild nachtraeglich einloesen.
-        this._consumePendingFullscreen();
-
-        const btn = ev.target.closest('[data-act]');
+        if (!btn || !/^(close|fullscreen)$/.test(btn.dataset.act)) this._consumePendingFullscreen();
         if (!btn) return;
         ev.stopPropagation();
         switch (btn.dataset.act) {
           case 'close': this.destroy(); break;
           case 'fullscreen': this.toggleFullscreen(); break;
-          case 'options': this.cfg.onOpenOptions && this.cfg.onOpenOptions(); break;
+          case 'options':
+            this._leavingFullscreen = true;   // der neue Tab beendet das Vollbild
+            this.cfg.onOpenOptions && this.cfg.onOpenOptions(); break;
           case 'toggle': this.toggle(); break;
           case 'back': this.seek(-10); break;
           case 'fwd': this.seek(10); break;
@@ -423,10 +379,11 @@
         this.el.resumeText.textContent =
           `Du warst bei Wort ${r.index} von ${r.total} (${pct} %).`;
         this.el.resume.hidden = false;
-        this.shown = this.chunkIndexForWord(r.index);
+        this.shown = this.line.indexOfWord(r.index);
         this.index = this.shown;
         this.renderChunk(this.shown, true);
         this.updateFooter();
+        this.el.resume.querySelector('[data-act="resume"]').focus();
         return;
       }
       this.play();
@@ -434,7 +391,7 @@
 
     hideResume(wordIndex) {
       this.el.resume.hidden = true;
-      this.index = this.chunkIndexForWord(wordIndex);
+      this.index = this.line.indexOfWord(wordIndex);
       this.el.root.focus();
       this.play();
     }
@@ -446,6 +403,8 @@
       this.el.root.classList.remove('is-paused');
       this.el.context.textContent = '';
       this._nextAt = 0;                 // Drift-Korrektur neu anfangen
+      this._warm = 0;                   // nach jeder Pause wieder sanft anlaufen
+      clearTimeout(this.timer);
       this._tick();
     }
 
@@ -467,35 +426,38 @@
 
     _tick() {
       if (!this.playing) return;
-      if (this.index >= this.chunks.length) return this.finish();
+      if (this.index >= this.line.length) return this.finish();
 
       // Manche Seiten bauen ihr DOM waehrend des Lesens neu auf (SPA-Routing,
       // Lazy-Loading) und raeumen unseren Host dabei mit weg. Dann einfach
       // wieder einhaengen, statt unsichtbar weiterzulaufen.
       if (this.host && !this.host.isConnected) {
+        this._leavingFullscreen = this._wasFullscreen;
         (document.body || document.documentElement).appendChild(this.host);
       }
 
       this.shown = this.index;
       this.renderChunk(this.index);
-      const delay = this.durationFor(this.index);
+      let delay = this.line.duration(this.index, this.settings.wpm);
+      // Sanfter Start: die ersten 5 Einheiten langsamer (2,2x -> 1,0x)
+      if (this.settings.warmup && this._warm < 5) delay *= 2.2 - this._warm++ * 0.3;
       this.index++;
       this.updateFooter();
 
-      // alle ~40 Chunks die Position sichern
-      if (this.index % 40 === 0) this.reportProgress();
+      this.reportProgressSoon();
 
       /*
        * Drift-Korrektur: setTimeout feuert nie exakt, und die Verspaetungen
        * summieren sich ueber tausende Woerter zu einem spuerbar zu langsamen
        * Tempo. Deshalb rechnen wir gegen einen Soll-Zeitpunkt statt gegen
-       * "jetzt". Nach einer groesseren Luecke (Tab im Hintergrund, Ruhezustand)
-       * wird der Soll-Zeitpunkt neu gesetzt, damit nicht aufgeholt wird.
+       * "jetzt". Nach einer groesseren Luecke (Ruhezustand, blockierte
+       * Seite) wird der Soll-Zeitpunkt neu gesetzt, und kein Wort wird zum
+       * Aufholen auf unter die Haelfte seiner Dauer gekuerzt.
        */
-      const now = Date.now();
-      if (!this._nextAt || now - this._nextAt > 1000) this._nextAt = now;
+      const now = performance.now();   // laeuft auch bei Uhrzeitkorrekturen gleichmaessig
+      if (!this._nextAt || now - this._nextAt > 250) this._nextAt = now;
       this._nextAt += delay;
-      this.timer = setTimeout(this._tick, Math.max(0, this._nextAt - now));
+      this.timer = setTimeout(this._tick, Math.max(delay / 2, this._nextAt - now));
     }
 
     finish() {
@@ -505,27 +467,32 @@
       this.el.state.textContent = 'Nochmal';
       this.el.root.classList.add('is-paused');
       this.setWord('Fertig');
-      this.el.context.textContent = `${this.words.length} Woerter gelesen.`;
+      this.el.context.textContent = `${this.words.length} Wörter gelesen.`;
       this.updateFooter();
       this.cfg.onFinished && this.cfg.onFinished();
     }
 
     seek(deltaWords) {
-      const from = this.chunks[Math.min(this.shown != null ? this.shown : this.index, this.chunks.length - 1)].start;
+      if (!this.el.resume.hidden) return;   // Startdialog ist offen
+      const from = this.currentWordIndex();
       const target = Math.max(0, Math.min(this.words.length - 1, from + deltaWords));
-      this.index = this.chunkIndexForWord(target);
+      this.index = this.line.indexOfWord(target);
       this.shown = this.index;
       this.finished = false;
       clearTimeout(this.timer);
 
       if (this.playing) {
-        this._tick();                 // sofort neu anzeigen, Timing neu starten
+        // Soll-Zeitpunkt verwerfen: sonst addieren sich bei gehaltener
+        // Pfeiltaste die Anzeigedauern und der Reader steht sekundenlang.
+        this._nextAt = 0;
+        this._tick();
       } else {
+        this.el.state.textContent = 'Weiter';
         this.renderChunk(this.index, true);
         this.showContext();
       }
       this.updateFooter();
-      this.reportProgress();
+      this.reportProgressSoon();
     }
 
     setWpm(value, updateSlider = true) {
@@ -535,11 +502,30 @@
       this.updateFooter();
     }
 
+    /**
+     * Gesammelt speichern: eine gehaltene Pfeiltaste wuerde sonst das
+     * Schreiblimit von storage.sync (120 je Minute) sprengen.
+     */
     persistWpm() {
+      clearTimeout(this._saveTimer);
+      this._saveTimer = setTimeout(() => this.flushWpm(), 600);
+    }
+
+    flushWpm() {
+      if (!this._saveTimer) return;
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
       this.cfg.onSaveSettings && this.cfg.onSaveSettings({ wpm: this.settings.wpm });
     }
 
+    /** Beim Lesen und Springen hoechstens alle fuenf Sekunden sichern. */
+    reportProgressSoon() {
+      if (performance.now() - this._reportedAt > 5000) this.reportProgress();
+    }
+
     reportProgress() {
+      if (this.finished) return;
+      this._reportedAt = performance.now();
       this.cfg.onProgress && this.cfg.onProgress(this.currentWordIndex());
     }
 
@@ -547,24 +533,29 @@
 
     /** Zeigt den Chunk mit rot markiertem Pivot an der festen Mittelachse. */
     renderChunk(i, silent = false) {
-      const chunk = this.chunks[i];
-      if (!chunk) return;
-      this.setWord(chunk.text);
-      if (!silent && chunk.endPara) this.flashParagraph();
+      if (i >= this.line.length) return;
+      this.setWord(this.line.text(i));
+      if (!silent && this.line.endsParagraph(i)) this.flashParagraph();
     }
 
     setWord(textValue) {
-      const p = pivotIndex(textValue);
-      this.el.before.textContent = textValue.slice(0, p);
-      this.el.pivot.textContent = textValue.charAt(p);
-      this.el.after.textContent = textValue.slice(p + 1);
+      const [before, pivot, after] = global.FRRsvp.splitAtPivot(textValue);
+      this.el.before.textContent = before;
+      this.el.pivot.textContent = pivot;
+      this.el.after.textContent = after;
+      this._longSide = Math.max(before.length, after.length) + 0.5;
+      this.fitWord();
+    }
 
-      // Sehr lange Woerter (oder 3er-Chunks) stufenweise verkleinern, damit
-      // sie nicht ueber den Bildschirmrand hinauslaufen. Die Blickachse
-      // bleibt davon unberuehrt.
-      const len = textValue.length;
-      const scale = len > 26 ? 0.55 : len > 20 ? 0.7 : len > 15 ? 0.85 : 1;
-      this.el.word.style.setProperty('--fr-word-scale', String(scale));
+    /**
+     * Verkleinert nur, was wirklich nicht zwischen Blickachse und Rand passt.
+     * Gerechnet mit 0,62 em je Zeichen statt gemessen: Messen erzwaenge bei
+     * jedem Wort ein Layout.
+     */
+    fitWord() {
+      const needed = this._longSide * 0.62 * this.settings.fontSize;
+      const scale = this._halfWidth ? Math.min(1, this._halfWidth / needed) : 1;
+      this.el.word.style.setProperty('--fr-word-scale', scale.toFixed(3));
     }
 
     flashParagraph() {
@@ -577,22 +568,19 @@
 
     /** Bei Pause: die letzten ~5 Woerter als normalen Satz zeigen. */
     showContext() {
-      const i = Math.min(this.shown != null ? this.shown : this.index, this.chunks.length - 1);
-      const chunk = this.chunks[i];
-      if (!chunk) return;
-      const end = Math.min(this.words.length, chunk.start + chunk.words);
+      const end = this.line.starts[this.currentChunk() + 1];
       const begin = Math.max(0, end - 5);
-      this.el.context.textContent = this.words.slice(begin, end).map((w) => w.w).join(' ');
+      this.el.context.textContent = this.words.slice(begin, end).join(' ');
     }
 
     updateFooter() {
       const total = this.words.length;
       // Am Ende auf 100 % aufrunden, sonst bliebe der letzte Chunk offen.
       const wordIndex = this.finished ? total : Math.min(this.currentWordIndex(), total);
-      const pct = total ? (wordIndex / total) * 100 : 0;
-      this.el.barFill.style.width = pct.toFixed(2) + '%';
+      const share = total ? wordIndex / total : 0;
+      this.el.barFill.style.transform = `scaleX(${share.toFixed(4)})`;
       this.el.pos.textContent = `${wordIndex} / ${total}`;
-      this.el.remain.textContent = formatTime(this.remainingSeconds()) + ' verbleibend';
+      this.el.remain.textContent = formatTime(this.finished ? 0 : this.line.remaining(this.currentChunk(), this.settings.wpm)) + ' verbleibend';
     }
 
     // --- Tastatur ---------------------------------------------------------
@@ -602,10 +590,19 @@
 
       const keys = [' ', 'Spacebar', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'f', 'F'];
       if (!keys.includes(ev.key)) return;
+      // Strg+F, Alt+Pfeil und Co. gehoeren dem Browser.
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+
+      // Im Startdialog loest die Leertaste den fokussierten Knopf aus.
+      if (ev.key === ' ' && !this.el.resume.hidden && this.shadow.activeElement
+          && this.shadow.activeElement.matches('.fr-resume button')) {
+        ev.stopPropagation();
+        return;
+      }
 
       // Erste Taste im Overlay zaehlt als Nutzeraktivierung -> falls das
       // Vollbild beim Oeffnen abgelehnt wurde, jetzt nachholen.
-      this._consumePendingFullscreen();
+      if (!/^(Escape|f)$/i.test(ev.key)) this._consumePendingFullscreen();
 
       ev.preventDefault();
       ev.stopPropagation();
@@ -680,6 +677,7 @@
       this._pendingFullscreen = false;
       if (!this.isFullscreen()) return;
       if (typeof document.exitFullscreen !== 'function') return;
+      this._leavingFullscreen = true;
       try {
         const result = document.exitFullscreen();
         if (result && typeof result.then === 'function') await result;
@@ -709,6 +707,10 @@
       this._pendingFullscreen = false;
 
       window.removeEventListener('keydown', this._onKeyDown, true);
+      window.removeEventListener('resize', this._onResize);
+      window.removeEventListener('pagehide', this._onPageHide);
+      document.removeEventListener('visibilitychange', this._onHide);
+      this.flushWpm();
       if (this._onFsChange) document.removeEventListener('fullscreenchange', this._onFsChange);
       if (this._onFsError) document.removeEventListener('fullscreenerror', this._onFsError);
 
@@ -720,7 +722,7 @@
       }
 
       document.documentElement.style.overflow = this._prevOverflow || '';
-      if (!this.finished) this.reportProgress();
+      this.reportProgress();
       if (this.host && this.host.parentNode) this.host.parentNode.removeChild(this.host);
       this.host = null;
       global.__flashreadInstance = null;
@@ -733,10 +735,13 @@
 
   const FlashReadReader = {
     async open(config) {
+      // Alles Asynchrone vorab: ab hier gibt es keinen halb aufgebauten
+      // Reader mehr, der zwischendurch geschlossen werden koennte.
+      const css = await Reader.loadCss(config.css);
       if (global.__flashreadInstance) global.__flashreadInstance.destroy();
       const reader = new Reader(config);
       global.__flashreadInstance = reader;
-      await reader.mount();
+      reader.mount(css);
       reader.el.title.textContent = config.title || '';
       reader.el.source.textContent = config.source || '';
       reader.updateFooter();

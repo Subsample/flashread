@@ -10,7 +10,7 @@
 
 <header class="head">
   <div class="brand"><span class="dot"></span> FlashRead</div>
-  <div class="sub">PDF im Schnellleser oeffnen</div>
+  <div class="sub">PDF im Schnellleser öffnen</div>
 </header>
 
 <main class="wrap">
@@ -20,10 +20,10 @@
     <div class="drop-inner">
       <div class="drop-icon" aria-hidden="true">&#128462;</div>
       <h1>PDF hierher ziehen</h1>
-      <p class="muted">&hellip; oder eine Datei auswaehlen. Das PDF wird nur
+      <p class="muted">&hellip; oder eine Datei auswählen. Das PDF wird nur
         auf deinem Rechner gelesen und nirgendwohin gesendet.</p>
       <p>
-        <button type="button" id="pick" class="btn btn-primary">Datei auswaehlen</button>
+        <button type="button" id="pick" class="btn btn-primary">Datei auswählen</button>
         <input type="file" id="file" accept="application/pdf,.pdf" hidden>
       </p>
       <p class="hint" id="dropHint"></p>
@@ -55,13 +55,13 @@
     <div class="actions">
       <button type="button" id="grant" class="btn btn-primary" hidden>Zugriff erlauben</button>
       <button type="button" id="retry" class="btn" hidden>Erneut versuchen</button>
-      <button type="button" id="fallback" class="btn">Datei stattdessen auswaehlen</button>
+      <button type="button" id="fallback" class="btn">Datei stattdessen auswählen</button>
     </div>
   </section>
 
   <p class="foot muted">
     PDF-Text wird mit <b>PDF.js</b> von Mozilla gelesen &ndash; derselben
-    Bibliothek, die Firefox fuer seine eigene PDF-Anzeige benutzt. Sie liegt
+    Bibliothek, die Firefox für seine eigene PDF-Anzeige benutzt. Sie liegt
     lokal im Erweiterungspaket, es wird nichts nachgeladen.
   </p>
 </main>
@@ -69,6 +69,7 @@
 <script src="lib/browser-polyfill.js"></script>
 <script src="lib/settings.js"></script>
 <script src="lib/tokenize.js"></script>
+<script src="lib/rsvp.js"></script>
 <script src="reader.js"></script>
 <script type="module" src="pdf-viewer.js"></script>
 </body>

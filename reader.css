@@ -268,9 +268,10 @@
 
 .fr-bar-fill {
   height: 100%;
-  width: 0;
+  transform: scaleX(0);
+  transform-origin: left;
   background: var(--fr-pivot-color);
-  transition: width .12s linear;
+  transition: transform .12s linear;
 }
 
 .fr-meta {
@@ -412,7 +413,6 @@
 
 @media (max-width: 640px) {
   .fr-root { font-size: 14px; }
-  .fr-word { font-size: calc(var(--fr-font-size) * .62); }
   .fr-meta { gap: 10px; }
   .fr-meta-right { width: 100%; margin-left: 0; justify-content: center; }
   .fr-title { display: none; }

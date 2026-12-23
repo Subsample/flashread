@@ -4,6 +4,38 @@ Alle nennenswerten Änderungen an FlashRead.
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 Versionierung nach [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.3.0] – 2026-12-24
+
+### Neu
+- **Leseposition auch bei PDFs**, erkannt am Fingerabdruck der Datei.
+- PDFs werden am Inhaltstyp erkannt, auch ohne `.pdf` in der Adresse (arXiv).
+- Automatische Pause, wenn der Tab in den Hintergrund gerät.
+- Japanisch, Chinesisch, Thai u. ä. werden in Wörter zerlegt.
+- Exakte Restzeit statt Schätzung; sanfter Start auch nach jeder Pause.
+- Tests und Paketbau (`test/`, `tools/`), nicht Teil des Pakets.
+
+### Behoben
+- **PDF auf Firefox 140 ESR:** PDF.js 6 braucht Sprachfunktionen, die dort
+  fehlen. `lib/pdf-compat.mjs` rüstet sie nach, PDF.js bleibt unverändert.
+- **Zweispaltige PDFs mit Überschrift** wurden zeilenweise verschränkt, ein
+  Spaltenwechsel riss Absätze auseinander, Hochstellungen zerlegten Zeilen.
+- „Vor-/und Nachteile" am Zeilenende wurde zu „Vorund Nachteile".
+- Schnelles Springen mit den Pfeiltasten ließ den Reader sekundenlang stehen.
+- Der Pivot konnte auf Leerzeichen oder Satzzeichen fallen.
+- Satzpausen fehlten vor „deutschen Anführungszeichen" und kamen fälschlich
+  nach Abkürzungen („z.B.", „Dr.").
+- Esc im Vollbild schließt den Reader wie dokumentiert.
+- Strg+F und andere Browserkürzel werden nicht mehr abgefangen.
+- Gehaltene Tempotaste sprengte das Schreiblimit von `storage.sync`.
+- Zwei lesende Tabs überschrieben sich gegenseitig die Lesepositionen.
+- Artikelerkennung: Seiten in `<form>`, Teaser vor dem Haupttext, SVG-Titel,
+  Wikipedia-Infoboxen und Fußnotenziffern.
+- Die Obergrenze von 120.000 Wörtern galt nicht innerhalb eines Absatzes.
+- Umlaute in der Oberfläche.
+
+### Entfernt
+- `web_accessible_resources`: Webseiten können FlashRead nicht mehr erkennen.
+
 ## [1.2.2] – 2026-07-28
 
 ### Behoben

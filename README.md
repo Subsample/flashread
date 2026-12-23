@@ -104,7 +104,8 @@ Farbschema (dunkel/hell/sepia), Pivot-Farbe, intelligente Pausen, sanfter Start,
 Leseposition merken, Auto-Vollbild.
 
 Einstellungen liegen in `storage.sync` (geräteübergreifend), Lesepositionen in
-`storage.local` (max. 60 Einträge, LRU).
+`storage.local` (max. 60 Einträge, LRU). Bei PDFs hängt die Position am
+Fingerabdruck der Datei, Umbenennen schadet also nicht.
 
 ### Anzeigedauer
 
@@ -116,7 +117,7 @@ Grundtakt ist `60000 / wpm` je Wort. Darauf wirken bei aktivierten Pausen:
 | Komma, Semikolon, Doppelpunkt | ×1,3 |
 | Punkt, Frage-, Ausrufezeichen | ×2,0 |
 | Absatzende | ×1,6 |
-| erste 5 Einheiten (sanfter Start) | ×2,2 → ×1,0 |
+| erste 5 Einheiten nach Start oder Pause (sanfter Start) | ×2,2 → ×1,0 |
 
 ---
 
@@ -131,7 +132,14 @@ Grundtakt ist `60000 / wpm` je Wort. Darauf wirken bei aktivierten Pausen:
 | `reader.css` | Overlay-Styles (Variablen ganz oben) |
 | `lib/browser-polyfill.js` | `browser`/`chrome` unter einem Namen |
 | `lib/settings.js` | Einstellungen und Lesepositionen |
+| `lib/tokenize.js` | Text in Wörter und Absätze zerlegen |
+| `lib/rsvp.js` | Rechenkern: Blickpunkt, Einheiten, Zeiten (ohne DOM) |
 | `lib/readability.js` | Artikelextraktion |
+| `pdf-viewer.html/.css/.js` | PDF-Seite |
+| `lib/pdftext.js` | PDF → Fließtext |
+| `lib/pdf-compat.mjs`, `lib/pdf-worker.mjs` | Rüsten für PDF.js fehlende Sprachfunktionen nach |
+| `lib/pdfjs/` | PDF.js von Mozilla, unverändert |
+| `test/`, `tools/` | Tests und Paketbau, nicht im Paket |
 | `options.html/.css/.js` | Einstellungsseite |
 
 Das Overlay steckt komplett in einem Shadow DOM, damit Seiten-CSS nicht
@@ -141,6 +149,18 @@ Pivot-Buchstaben und liegt dadurch immer auf 50 %.
 
 **Berechtigungen:** nur `activeTab`, `contextMenus`, `storage`, `scripting`.
 Keine Host-Permissions, kein `eval`, kein Netzwerkzugriff.
+
+---
+
+## Tests
+
+```powershell
+node --test test/unit.test.mjs
+node test/e2e.mjs
+```
+
+Der zweite Befehl lädt die Erweiterung in Chrome und Firefox (unsichtbar, mit
+Wegwerfprofil) und liest damit Testseiten und ein PDF. Beides braucht nur Node.
 
 ---
 
@@ -168,10 +188,11 @@ Bereits gesetzt und **nicht mehr änderbar** nach der ersten Einreichung:
 
 **Weg über addons.mozilla.org:**
 
-Ordnerinhalt zippen (die Dateien direkt im ZIP, *nicht* der Ordner selbst):
+Paket bauen (`Compress-Archive` schreibt Backslashes in die Pfade, daran
+scheitert AMO):
 
 ```powershell
-Compress-Archive -Path .\* -DestinationPath ..\flashread.zip -Force
+node tools/pack.mjs
 ```
 
 Dann auf [addons.mozilla.org/developers](https://addons.mozilla.org/developers/)
@@ -209,9 +230,8 @@ Erweiterung neu laden **und** die offenen Tabs neu laden. In den Tabs steckt
 sonst noch das alte Content-Script.
 
 **Falscher Text wird gelesen**
-Bei Wikipedia landet die Infobox mit im Text. Die Extraktion nimmt den
-Container mit der höchsten Absatzdichte; Tabellen daneben zählen mit. Notlösung:
-den gewünschten Absatz markieren und über das Kontextmenü starten.
+Die Extraktion nimmt den Container mit der höchsten Absatzdichte; Tabellen
+darin zählen mit. Notlösung: den gewünschten Absatz markieren und über das Kontextmenü starten.
 
 ---
 
